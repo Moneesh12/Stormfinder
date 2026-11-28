@@ -1,0 +1,5 @@
+[
+  {"name": "fx1", "listen": "0.0.0.0:8101", "upstream": "fx-1:8003", "enabled": true},
+  {"name": "fx2", "listen": "0.0.0.0:8102", "upstream": "fx-2:8003", "enabled": true},
+  {"name": "ledger", "listen": "0.0.0.0:8103", "upstream": "ledger:8004", "enabled": true}
+]

@@ -1,0 +1,141 @@
+# SIMULATION ONLY - NO REAL FINANCIAL TRANSACTIONS
+# DemoPay is a fictional software reliability simulation. Local Docker only.
+# Published ports bind to 127.0.0.1 only. Everything else stays on the private compose network.
+name: stormfinder
+
+x-demopay-env: &demopay-env
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+  WS1_FAILOVER_CAPACITY: ${WS1_FAILOVER_CAPACITY:-off}
+  WS2_RETRY_STORM: ${WS2_RETRY_STORM:-off}
+  WS3_POOL_LEAK: ${WS3_POOL_LEAK:-off}
+
+x-labels: &demopay-labels
+  stormfinder.target: demopay
+
+services:
+  gateway:
+    build: {context: ., dockerfile: demopay/gateway/Dockerfile}
+    labels: *demopay-labels
+    environment:
+      <<: *demopay-env
+      AUTH_URL: http://auth:8001
+      PAYMENTS_URL: http://payments:8002
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    depends_on:
+      auth: {condition: service_healthy}
+      payments: {condition: service_healthy}
+    mem_limit: 256m
+
+  auth:
+    build: {context: ., dockerfile: demopay/auth/Dockerfile}
+    labels: *demopay-labels
+    environment:
+      <<: *demopay-env
+      SEED_PATH: /data/seed.json
+    volumes:
+      - ./data:/data:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8001/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    mem_limit: 192m
+
+  payments:
+    build: {context: ., dockerfile: demopay/payments/Dockerfile}
+    labels: *demopay-labels
+    environment:
+      <<: *demopay-env
+      FX_URLS: http://toxiproxy:8101,http://toxiproxy:8102
+      LEDGER_URL: http://toxiproxy:8103
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8002/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    depends_on:
+      toxiproxy: {condition: service_started}
+      fx-1: {condition: service_healthy}
+      fx-2: {condition: service_healthy}
+      ledger: {condition: service_healthy}
+    mem_limit: 256m
+
+  fx-1:
+    build: {context: ., dockerfile: demopay/fx/Dockerfile}
+    labels: *demopay-labels
+    environment:
+      <<: *demopay-env
+      INSTANCE_ID: fx-1
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8003/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    mem_limit: 192m
+
+  fx-2:
+    build: {context: ., dockerfile: demopay/fx/Dockerfile}
+    labels: *demopay-labels
+    environment:
+      <<: *demopay-env
+      INSTANCE_ID: fx-2
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8003/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    mem_limit: 192m
+
+  ledger:
+    build: {context: ., dockerfile: demopay/ledger/Dockerfile}
+    labels: *demopay-labels
+    environment:
+      <<: *demopay-env
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?run "python tasks.py setup" to create .env}
+      LEDGER_POOL_SIZE: ${LEDGER_POOL_SIZE:-4}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8004/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    mem_limit: 192m
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.13.0
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    volumes:
+      - ./config/toxiproxy.json:/config/toxiproxy.json:ro
+    ports:
+      - "127.0.0.1:8474:8474"
+    mem_limit: 64m
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - "127.0.0.1:16686:16686"
+    mem_limit: 512m
+
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: ["tools"]
+    command: ["run", "--quiet", "/load/payment.js"]
+    environment:
+      GATEWAY_URL: http://gateway:8080
+      SEED_PATH: /data/seed.json
+      RATE: ${RATE:-20}
+      WARMUP_S: ${WARMUP_S:-5}
+      DURATION_S: ${DURATION_S:-20}
+      SUMMARY_PATH: /out/last.json
+    volumes:
+      - ./load:/load:ro
+      - ./data:/data:ro
+      - ./results/k6:/out
+    depends_on:
+      gateway: {condition: service_healthy}
+    mem_limit: 512m
