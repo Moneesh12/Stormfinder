@@ -20,16 +20,21 @@ const common = {
   exec: 'pay',
 };
 
-export const options = {
-  scenarios: {
-    warmup: { ...common, duration: `${WARMUP_S}s`, tags: { phase: 'warmup' } },
-    measured: {
-      ...common,
-      startTime: `${WARMUP_S}s`,
-      duration: `${DURATION_S}s`,
-      tags: { phase: 'measured' },
-    },
+const scenarios = {
+  measured: {
+    ...common,
+    startTime: `${WARMUP_S}s`,
+    duration: `${DURATION_S}s`,
+    tags: { phase: 'measured' },
   },
+};
+// k6 rejects a zero-length scenario, so the warm-up only exists when WARMUP_S > 0.
+if (WARMUP_S > 0) {
+  scenarios.warmup = { ...common, duration: `${WARMUP_S}s`, tags: { phase: 'warmup' } };
+}
+
+export const options = {
+  scenarios,
   thresholds: {
     'http_req_duration{phase:measured}': ['p(95)<300'],
     'http_req_failed{phase:measured}': ['rate<0.01'],

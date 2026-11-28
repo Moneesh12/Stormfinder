@@ -1,0 +1,43 @@
+# StormFinder Lite configuration. SIMULATION ONLY - NO REAL FINANCIAL TRANSACTIONS
+# Fault injection is allowed ONLY against the names below, and only on containers that carry the
+# Docker label stormfinder.target=demopay (see stormfinder/safety.py).
+
+allowed_targets: [fx-1, fx-2, fx1, fx2, ledger, journey]
+
+# Docker Compose services that must carry the target label.
+containers: [fx-1, fx-2, ledger]
+
+# Toxiproxy proxy -> the container it fronts.
+proxies:
+  fx1: fx-1
+  fx2: fx-2
+  ledger: ledger
+
+# The fault catalogue (CLAUDE.md Section 6): 20 atoms.
+# latency levels are milliseconds, conn_fault levels are percent of connections dropped,
+# load levels are multipliers of base_rps, pool_limit "half" halves the ledger pool.
+catalogue:
+  stop_replica: {targets: [fx-1, fx-2], levels: ["on"]}
+  latency: {targets: [fx1, fx2, ledger], levels: [50, 100, 125]}
+  conn_fault: {targets: [fx1, fx2, ledger], levels: [5, 10]}
+  load: {targets: [journey], levels: [1.5, 2.0]}
+  pool_limit: {targets: [ledger], levels: [half]}
+
+# Experiment protocol (CLAUDE.md Section 7).
+base_rps: 20
+steady_state_s: 10
+steady_state_warmup_s: 0
+warmup_s: 5
+duration_s: 20
+repeats: 3
+budget: 30
+
+# SLO (CLAUDE.md 4.6). Fixed: the loader refuses any other value.
+slo:
+  p95_ms: 300
+  error_rate: 0.01
+
+# Static graph metadata used by the planner on Day 3 (never ground truth).
+redundancy_groups:
+  fx: [fx-1, fx-2]
+bounded_concurrency: [fx, ledger]

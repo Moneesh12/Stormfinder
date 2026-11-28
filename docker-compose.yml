@@ -5,9 +5,9 @@ name: stormfinder
 
 x-demopay-env: &demopay-env
   OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
-  WS1_FAILOVER_CAPACITY: ${WS1_FAILOVER_CAPACITY:-off}
-  WS2_RETRY_STORM: ${WS2_RETRY_STORM:-off}
-  WS3_POOL_LEAK: ${WS3_POOL_LEAK:-off}
+  WS1_FAILOVER_CAPACITY: ${WS1_FAILOVER_CAPACITY:-on}
+  WS2_RETRY_STORM: ${WS2_RETRY_STORM:-on}
+  WS3_POOL_LEAK: ${WS3_POOL_LEAK:-on}
 
 x-labels: &demopay-labels
   stormfinder.target: demopay
@@ -54,6 +54,10 @@ services:
       <<: *demopay-env
       FX_URLS: http://toxiproxy:8101,http://toxiproxy:8102
       LEDGER_URL: http://toxiproxy:8103
+      FX_POOL_PER_REPLICA: ${FX_POOL_PER_REPLICA:-2}
+      FX_TIMEOUT_S: ${FX_TIMEOUT_S:-0.25}
+      FX_MAX_RETRIES: ${FX_MAX_RETRIES:-3}
+      LEDGER_MAX_RETRIES: ${LEDGER_MAX_RETRIES:-2}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8002/healthz', timeout=2)"]
       interval: 5s
@@ -98,7 +102,8 @@ services:
     environment:
       <<: *demopay-env
       ADMIN_TOKEN: ${ADMIN_TOKEN:?run "python tasks.py setup" to create .env}
-      LEDGER_POOL_SIZE: ${LEDGER_POOL_SIZE:-4}
+      LEDGER_POOL_SIZE: ${LEDGER_POOL_SIZE:-8}
+      LEDGER_LEAK_S: ${LEDGER_LEAK_S:-1.0}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8004/healthz', timeout=2)"]
       interval: 5s

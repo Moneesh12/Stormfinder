@@ -155,7 +155,9 @@ All services are FastAPI on uvicorn, one worker each, async. Simulated work uses
 - Use a new HTTP connection per request (or `Connection: close`) on proxied hops, so Toxiproxy's
   per-connection `toxicity` acts as a percentage of requests.
 - Payments round-robins across fx-1/fx-2 and fails over to the other replica on a connection error.
-- Payments retries a ledger write once on a connection error (safe because writes are idempotent).
+- Payments retries a ledger write up to twice on a connection error (safe because writes are
+  idempotent). One retry was not enough: with 10% dropped connections about 1% of requests lose both
+  attempts, which breaches the 1% error SLO on its own.
 
 ### 4.5 Observability
 - OpenTelemetry SDK in every service, OTLP exporter to Jaeger all-in-one (in-memory storage).
@@ -182,33 +184,40 @@ estimates from Little's law (in-flight requests = arrival rate × time per reque
 calibration (Section 7) until the calibration rules hold. Never tune them by reading search results.
 
 ### WS1 — Failover without spare capacity (`WS1_FAILOVER_CAPACITY=on`)
-- Payments keeps a **client-side pool per fx replica** of `FX_POOL_PER_REPLICA=4` concurrent calls;
+- Payments keeps a **client-side pool per fx replica** of `FX_POOL_PER_REPLICA=2` concurrent calls;
   extra calls wait for a free slot. Latency on the hop holds the slot for longer.
-- Both replicas at 20 req/s: about 0.3 calls in flight per replica. One replica alone: about 0.6. Fine.
-- One replica alone plus 200 ms latency on its hop: about 20 × 0.23 ≈ 4.6 in flight against 4 slots,
+- Both replicas share 20 req/s (10 each, about 0.35 calls in flight per replica). One replica alone:
+  about 0.7. Fine.
+- One replica alone plus 125 ms latency on its hop: about 20 × 0.15 ≈ 3.0 in flight against 2 slots,
   so the queue grows without limit and p95 breaks.
-- Two replicas with 200 ms on one hop: about 2.3 in flight on that replica. Fine.
-- Ground truth: `{stop_replica(fx-2), latency(fx1, 200 ms)}` and the mirror `{stop_replica(fx-1), latency(fx2, 200 ms)}`.
+- Two replicas with 125 ms on one hop: about 1.5 in flight on that replica. Fine.
+- Ground truth: `{stop_replica(fx-2), latency(fx1, 125 ms)}` and the mirror `{stop_replica(fx-1), latency(fx2, 125 ms)}`.
 - Fix (`off`): size the pool for single-replica operation (N+1 capacity), for example 10 per replica.
 
 ### WS2 — Retry storm (`WS2_RETRY_STORM=on`)
 - Payments calls fx with a 250 ms timeout and retries up to 3 times **immediately, with no backoff,
   no jitter and no retry budget**.
-- 150 ms latency alone stays under the timeout. 2x load alone is absorbed.
-- 2x load plus 150 ms latency on an fx hop: that replica's pool runs near full, queueing pushes some
-  calls past the timeout, immediate retries add more calls, and the overload feeds itself.
-- Ground truth: `{latency(fx1 or fx2, >=150 ms), load(2.0)}`.
+- 125 ms latency alone stays under the timeout. 2x load alone is absorbed.
+- 2x load plus 100-125 ms latency on an fx hop: that replica carries 20 req/s × about 0.14-0.16 s ≈ 2.7-3.2
+  in flight against 2 slots, so its pool runs full, queueing pushes some calls past the timeout,
+  immediate retries add more calls, and the overload feeds itself.
+- Ground truth: `{latency(fx1 or fx2, >=100 ms), load(2.0)}` (exact lowest level confirmed in calibration).
 - Fix (`off`): exponential backoff with jitter and a retry budget of 10% of requests.
 
 ### WS3 — Leaked pool slots on dropped connections (`WS3_POOL_LEAK=on`)
-- Ledger has a simulated DB connection pool, `LEDGER_POOL_SIZE=4`, 15 ms per write.
+- Ledger has a simulated DB connection pool, `LEDGER_POOL_SIZE=8`, 15 ms per write. A slot is checked
+  out when a request starts, before its body is read.
 - Bug: if the client connection drops mid-request, the slot is released only after a 1 s "connection
-  timeout" instead of immediately.
-- 10% dropped connections at 1x (20 req/s): about 2 leaked slots plus 0.3 in use, under 4. Fine.
+  timeout" instead of immediately. Requests queued for the pool whose clients have gone also leak a
+  slot each, so the overload outlives the fault; `reset` restarts the ledger if it is not clean.
+- 10% dropped connections at 1x (20 req/s): about 2.4 leaked slots on average (Poisson, so the pool
+  is briefly full about 0.2% of the time at 8 slots; a pool of 4 was full about 18% of the time and
+  broke the single fault). Fine.
 - 2x load alone: about 0.6 in use. Fine.
-- 10% dropped connections at 2x: about 4 leaked plus 0.6 in use, over 4, so writes queue and fail.
-- Ground truth: `{conn_fault(ledger, 10%), load(2.0)}`. Calibration may also reveal
-  `{pool_limit(ledger), conn_fault(ledger, 10%)}`; if so, record it as a second valid pair.
+- 10% dropped connections at 2x: about 4.9 leaked on average, so the pool is often full, writes queue
+  and p95 breaks. Measured at pool 8 this is only about 50% reproducible (accepted limitation).
+- Ground truth: `{pool_limit(ledger), conn_fault(ledger, 10%)}` (reliable, measured Day 2) and
+  `{conn_fault(ledger, 10%), load(2.0)}` (flaky, about 50%). See `docs/weak-spots.md`.
 - Fix (`off`): release the slot in a `finally` block on cancellation.
 
 `docs/weak-spots.md` must record, after calibration, the exact pairs and levels that break each weak
@@ -224,15 +233,18 @@ A **fault atom** = (kind, target, level). A **fault set** = atoms applied togeth
 
 | Kind | Targets | Levels | Implementation | Revert |
 | --- | --- | --- | --- | --- |
-| `stop_replica` | fx-1, fx-2 | on | `docker compose stop <service>` | `docker compose start <service>` and wait for health |
-| `latency` | proxies fx1, fx2, ledger | 100, 150, 200 ms | Toxiproxy `latency` toxic, downstream, jitter 10% | delete the toxic |
-| `conn_fault` | proxies fx1, fx2, ledger | 5%, 10% | Toxiproxy `reset_peer` toxic with `timeout` 10 ms (drops mid-request) and `toxicity` = share | delete the toxic |
+| `stop_replica` | fx-1, fx-2 | on | `docker compose stop <service>`, then disable its Toxiproxy proxy so clients get "connection refused" at once (a proxy to a dead upstream otherwise hangs about 3 s) | `docker compose start <service>`, wait for health, re-enable the proxy |
+| `latency` | proxies fx1, fx2, ledger | 50, 100, 125 ms | Toxiproxy `latency` toxic, downstream, jitter 10% | delete the toxic |
+| `conn_fault` | proxies fx1, fx2, ledger | 5%, 10% | Toxiproxy `limit_data` toxic on the upstream stream (cuts the connection mid-request after 300 bytes on ledger, 100 on fx) with `toxicity` = share. `reset_peer` was tried and rejected: it withholds data, so the server never sees a connection that drops while it works. | delete the toxic |
 | `load` | the journey | 1.5x, 2.0x | k6 arrival rate × level | per run only |
-| `pool_limit` | ledger | half (2) | `POST /admin/pool` over the internal network | restore the default size |
+| `pool_limit` | ledger | half (4) | `POST /admin/pool` over the internal network | restore the default size |
 
 Notes:
-- Toxiproxy has no true packet-loss toxic, so "packet loss" is simulated by dropping a share of
-  connections. Say this plainly in the README.
+- Toxiproxy has no true packet-loss toxic, so "packet loss" is simulated by cutting a share of
+  connections mid-request. Say this plainly in the README.
+- Calibration findings (Day 2): healthy p95 is about 110 ms, so a single 200 ms latency fault
+  breaches the 300 ms SLO by itself, hence the 50/100/125 ms levels. k6 must run with `--no-deps`
+  or `compose run` restarts a replica the experiment just stopped.
 - 20 atoms give about 175 valid pairs. The search budget is 30 experiments, which is why ranking
   matters.
 

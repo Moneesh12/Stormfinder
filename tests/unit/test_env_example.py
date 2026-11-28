@@ -13,11 +13,11 @@ def parse_env(path: Path) -> dict[str, str]:
     return out
 
 
-def test_env_example_has_placeholders_only_and_flags_off_on_day1():
+def test_env_example_has_placeholders_only_and_flags_on_from_day2():
     env = parse_env(ROOT / ".env.example")
     assert env["ADMIN_TOKEN"].startswith("replace-me")
     for flag in ("WS1_FAILOVER_CAPACITY", "WS2_RETRY_STORM", "WS3_POOL_LEAK"):
-        assert env[flag] == "off"
+        assert env[flag] == "on"
 
 
 def test_env_is_git_ignored():
