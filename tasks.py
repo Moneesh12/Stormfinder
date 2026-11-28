@@ -4,7 +4,8 @@
 SIMULATION ONLY - NO REAL FINANCIAL TRANSACTIONS
 
 Usage: python tasks.py <command>
-Commands: setup, seed, up, down, reset, load, slo, baseline, aa, experiment, test, lint
+Commands: setup, seed, up, down, reset, load, slo, baseline, aa, experiment,
+          topology, search, minimize, evaluate, test, lint
 """
 
 from __future__ import annotations
@@ -196,6 +197,16 @@ def cmd_experiment(args: argparse.Namespace) -> None:
     _run_sets([FaultSet.of(atoms)], args, "manual")
 
 
+def cmd_stormfinder(args: argparse.Namespace) -> None:
+    """Thin wrapper: `python tasks.py search ...` is `python -m stormfinder search ...`."""
+    from stormfinder import cli
+
+    sf_args = cli.build_parser().parse_args([args.command, *args.rest])
+    code = sf_args.fn(sf_args)
+    if code:
+        raise SystemExit(code)
+
+
 def cmd_test(args: argparse.Namespace) -> None:
     target = ["tests"] if args.integration else ["tests/unit"]
     run([venv_python(), "-m", "pytest", "-q", *target])
@@ -235,6 +246,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("-f", "--fault", action="append", default=[], help="kind:target:level")
     p_exp.add_argument("--load", type=float, default=1.0, help="load multiplier (e.g. 2.0)")
     p_exp.set_defaults(fn=cmd_experiment)
+    for name in ("topology", "search", "minimize", "evaluate"):
+        p_sf = sub.add_parser(name, help=f"stormfinder {name} (see python -m stormfinder -h)")
+        p_sf.add_argument("rest", nargs=argparse.REMAINDER)
+        p_sf.set_defaults(fn=cmd_stormfinder)
     p_test = sub.add_parser("test", help="run unit tests")
     p_test.add_argument("--integration", action="store_true", help="also run integration tests")
     p_test.set_defaults(fn=cmd_test)

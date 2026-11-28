@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -92,6 +93,14 @@ def parse_config(data: dict, path: Path, raw: bytes) -> Config:
             "(CLAUDE.md 4.6); it must not be tuned"
         )
 
+    # Hash the meaning, not the bytes: comments or quoting changes keep cached results valid.
+    semantic = {k: v for k, v in data.items()}
+    semantic["catalogue"] = catalogue
+    config_hash = (
+        "sha256:"
+        + hashlib.sha256(json.dumps(semantic, sort_keys=True, default=str).encode()).hexdigest()
+    )
+
     return Config(
         allowed_targets=frozenset(allowed),
         containers=tuple(containers),
@@ -110,7 +119,7 @@ def parse_config(data: dict, path: Path, raw: bytes) -> Config:
         redundancy_groups={k: list(v) for k, v in _require(data, "redundancy_groups").items()},
         bounded_concurrency=tuple(_require(data, "bounded_concurrency")),
         path=path,
-        config_hash="sha256:" + hashlib.sha256(raw).hexdigest(),
+        config_hash=config_hash,
     )
 
 

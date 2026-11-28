@@ -75,5 +75,62 @@ CLAUDE.md is the source of truth. This file says where we are.
 - Exploratory/archived results live in `results/` subfolders (git-ignored).
 - Not committed yet.
 
-## Next: Day 3 (switch to Opus 5.5, high effort)
-Topology from Jaeger (v3 API / trace spans), RandomSearch, GraphPairwise, minimiser (ddmin), CLI.
+## Day 3 — topology, search strategies, minimiser, CLI (2026-11-28) — DONE
+
+### Done
+- `stormfinder/topology.py`: service graph from Jaeger `/api/dependencies` (falls back to `/api/v3/traces`
+  spans); cached in `results/topology.json`. Discovered: gateway→auth, gateway→payments, payments→fx,
+  payments→ledger; fx redundancy group and bounded-concurrency nodes from `stormfinder.yaml`.
+- `stormfinder/planner/`: `RandomSearch(seed)` and `GraphPairwise` (Section 8.2 scores with reasons).
+  A unit test checks planner/search/topology code never references the ground truth.
+- `stormfinder/search.py`: budgeted search, every FAIL confirmed with 3 more runs (not budgeted),
+  cache reuse, `results/search-*.json`.
+- `stormfinder/minimizer.py`: ddmin, level lowering with a trail, then 3-run confirmation that backs off
+  to the lowest level that holds; levels that failed one probe but not confirmation are recorded as
+  "borderline". Confirmations cached in `results/confirmations.json`.
+- `stormfinder/evaluation.py` + `docs/ground-truth.yaml` (evaluation only); CLI (`python -m stormfinder
+  topology|baseline|search|minimize|evaluate`) with `tasks.py` wrappers.
+- Tests: 108 unit (FakeRunner, ddmin, planner, search, topology fixture, evaluation) + 7 integration
+  pass; ruff clean.
+
+### Results (budget 30, one random seed; Day 4 runs 3 seeds)
+| Search | Experiments | First finding | Confirmed findings | Weak spots (experiment of first hit) | Unplanned |
+| --- | --- | --- | --- | --- | --- |
+| graph | 30 | **#2** | 15 | WS1 (#2), WS2 (#14), flaky WS3 (#13) | 2 |
+| random, seed 42 | 30 | #9 | 6 | WS2 (#9), WS1 (#10), flaky WS3 (#27) | 1 |
+
+Minimised sets (all confirmed) vs `docs/weak-spots.md`:
+| Shape | Minimal set | Lowest confirmed levels | Documented |
+| --- | --- | --- | --- |
+| WS1 | stop fx-X + latency other proxy | latency **50** ms (both mirrors) | >=100 (50 was not tested in calibration) |
+| WS2 | latency fx1/fx2 + load | latency 50 + load 2.0 (50 + 1.5 borderline, not confirmed) | >=50 + 2.0 — matches |
+| WS3 flaky | conn_fault ledger 10 + load 2.0 | same | flaky pattern — matches |
+| WS3 reliable | pool_limit + conn_fault ledger | not reached | ranks below 30 in GraphPairwise |
+
+Unplanned confirmed pairs (not in the ground truth; combinations, each atom passes alone):
+- `stop_replica(fx-1|fx-2) + load 2.0` (graph): one replica's 2-slot pool at 40 req/s.
+- `latency(fx1,100) + conn_fault(fx2,10)` (random): dropped connections fail over onto the slow replica.
+- `latency(fx,100-125) + load 1.5` (both): WS2 at a load level calibration did not test.
+
+Exit criteria: graph search finds 2 of 3 weak spots reliably (WS1, WS2) plus the flaky WS3 pair within
+30 — met. Minimiser returns the documented shapes — met (levels lower than calibration tested).
+
+### Deviations / decisions
+- CLI uses stdlib argparse instead of Typer (user decision). networkx 3.7 added (approved).
+- Config hash is semantic (parsed config), so comment/quote edits no longer invalidate caches.
+- Jaeger `restart: unless-stopped`: its in-memory store hits 512m after 1–2 h of load (OOM-restarted 3×).
+- Runner: a failed revert is a warning when the following reset succeeds (fx-1 once took >90 s to become
+  healthy and crashed the first minimisation run); a failed reset still raises `CleanupError`.
+- Evaluation matches minimised sets by shape (kind, target); levels are reported separately.
+
+### Open issues
+- WS3's reliable pair is never ranked in the top 30 by GraphPairwise (+2 only: no load, no redundancy
+  cut). The +1 fan-in rule never fires on DemoPay (every node has one caller).
+- Unplanned pairs are not yet attributed to a weak spot. A fix-flag check (e.g. WS1 off) would show which
+  flaw causes each; ground truth is not edited from search results.
+- Random-search comparison is a single seed so far.
+- Not committed yet.
+
+## Next: Day 4 (switch back to Sonnet 5.5, medium effort)
+HTML report, recipe export and rerun, fix demo, `demo` task, evaluation over 3 random seeds, README
+results and limitations, gitleaks scan.

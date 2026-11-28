@@ -133,10 +133,30 @@ def test_reset_runs_on_ctrl_c(tmp_path):
     assert ev.log[-1] == "reset"
 
 
+def test_failed_revert_is_recovered_by_a_successful_reset(tmp_path, caplog):
+    ev = Events()
+    runner = make_runner(
+        tmp_path, ev, [GOOD, BAD, GOOD, BAD], injector=FakeInjector(ev, fail_revert=True)
+    )
+    result = runner.run(FS)
+    assert result.verdict == FAIL
+    assert ev.log[-1] == "reset"  # reset still ran after the failed revert
+    assert "recovered by reset" in caplog.text  # logged, not silent
+
+
 def test_cleanup_failure_is_not_silent(tmp_path):
     ev = Events()
-    runner = make_runner(tmp_path, ev, [GOOD, BAD], injector=FakeInjector(ev, fail_revert=True))
-    with pytest.raises(CleanupError):
+
+    def broken_reset():
+        ev.log.append("reset")
+        if sum(line == "reset" for line in ev.log) > 1:
+            raise RuntimeError("replica not healthy")
+
+    runner = make_runner(
+        tmp_path, ev, [GOOD, BAD], injector=FakeInjector(ev, fail_revert=True),
+        reset_fn=broken_reset,
+    )  # fmt: skip
+    with pytest.raises(CleanupError, match="reset: replica not healthy"):
         runner.run(FS)
     assert ev.log[-1] == "reset"  # reset still attempted after a failed revert
 

@@ -125,6 +125,9 @@ services:
     ports:
       - "127.0.0.1:16686:16686"
     mem_limit: 512m
+    # In-memory traces grow until the memory limit; after hours of load Jaeger is OOM-killed.
+    # DemoPay does not depend on it, so just let it come back (with an empty store).
+    restart: unless-stopped
 
   k6:
     image: grafana/k6:2.4.0

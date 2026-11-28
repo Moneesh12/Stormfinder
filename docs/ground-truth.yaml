@@ -1,0 +1,22 @@
+# Machine-readable copy of docs/weak-spots.md (evaluation ground truth). SIMULATION ONLY.
+# Used ONLY by stormfinder/evaluation.py. The planner and search code must never read this file.
+# A pattern matches a fault set with exactly the same number of atoms, each atom satisfying one
+# condition (kind, one of the targets, level >= min_level when given).
+
+WS1:
+  name: Failover without spare capacity
+  patterns:
+    - [{kind: stop_replica, target: [fx-2]}, {kind: latency, target: [fx1], min_level: 100}]
+    - [{kind: stop_replica, target: [fx-1]}, {kind: latency, target: [fx2], min_level: 100}]
+
+WS2:
+  name: Retry storm
+  patterns:
+    - [{kind: latency, target: [fx1, fx2], min_level: 50}, {kind: load, target: [journey], min_level: 2.0}]
+
+WS3:
+  name: Leaked pool slots on dropped connections
+  patterns:
+    - [{kind: pool_limit, target: [ledger]}, {kind: conn_fault, target: [ledger], min_level: 10}]
+  flaky_patterns:  # about 50% reproducible; reported but not counted as a reliable match
+    - [{kind: conn_fault, target: [ledger], min_level: 10}, {kind: load, target: [journey], min_level: 2.0}]

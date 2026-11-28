@@ -89,21 +89,29 @@ class Runner:
             self._cleanup(applied)
 
     def _cleanup(self, applied: list[FaultAtom]) -> None:
-        """Revert every applied fault (reverse order), then reset. Never skips the reset."""
-        errors: list[str] = []
+        """Revert every applied fault (reverse order), then reset. Never skips the reset.
+
+        The reset is authoritative: it restarts the replicas, waits for health and verifies zero
+        toxics. So a failed revert (for example a replica slow to become healthy) is only a
+        warning when the reset afterwards succeeds; if the reset fails too, CleanupError is raised.
+        """
+        in_flight = sys.exc_info()[0] is not None  # an error is already propagating
+        revert_errors: list[str] = []
         for atom in reversed(applied):
             try:
                 self.injectors[atom.kind].revert(atom)
             except Exception as exc:  # noqa: BLE001 - we must keep cleaning up
-                errors.append(f"revert {atom.label()}: {exc}")
+                revert_errors.append(f"revert {atom.label()}: {exc}")
         try:
             self.reset_fn()
         except Exception as exc:  # noqa: BLE001
-            errors.append(f"reset: {exc}")
-        if errors:
+            errors = [*revert_errors, f"reset: {exc}"]
             log.error("cleanup problems: %s", "; ".join(errors))
-            if sys.exc_info()[0] is None:  # do not mask an error already in flight
-                raise CleanupError("; ".join(errors))
+            if not in_flight:  # do not mask an error already in flight
+                raise CleanupError("; ".join(errors)) from exc
+            return
+        if revert_errors:
+            log.warning("recovered by reset after: %s", "; ".join(revert_errors))
 
     # ------------------------------------------------------------------ one experiment
     def run(
