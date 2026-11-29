@@ -67,6 +67,12 @@ Ground truth: `{latency(fx1|fx2, >=50 ms), load(2.0)}`. Each atom alone passes (
 The threshold is lower than CLAUDE.md's estimate because the fx pool is only 2 slots per replica;
 load 1.5 combinations were not tested.
 
+Later finding (Day 4, 2026-11-29; the ground-truth pairs above are unchanged): counterfactual reruns
+showed this pair is cured by `WS1_FAILOVER_CAPACITY=off` (pool 2 → 10), while `WS2_RETRY_STORM=off`
+alone still fails. With latency capped at 125 ms against a 250 ms timeout, calls only time out once the
+pool is full, so immediate retries amplify the pool-capacity failure but cannot cause one on their own.
+Evidence and numbers: `docs/evaluation.md`.
+
 ## WS3 Leaked pool slots on dropped connections
 
 Mechanism: a ledger request whose client connection drops mid-body leaks its pool slot for 1 s.

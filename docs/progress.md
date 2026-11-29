@@ -151,9 +151,14 @@ Exit criteria: graph search finds 2 of 3 weak spots reliably (WS1, WS2) plus the
 - gitleaks flagged 50 fictional tokens in git-ignored `data/seed.json`; allowlisted with a comment.
 
 ### Open issues
-- **WS2 fix does not pass its recipe:** `WS2_RETRY_STORM=off` leaves latency 50 + load 2.0 failing (p95
-  635 ms), also with the WS1 flag off (p95 627 ms). Never tested in calibration; not retuned (Section 5).
-  WS2 recipe has no `fix`; `rerun --fix` refuses it.
+- **WS2 diagnosed (resolved by documentation, no code change):** the WS2 pair fails through fx pool
+  saturation; `WS1_FAILOVER_CAPACITY=off` makes it pass (p95 158-166 ms), `WS2_RETRY_STORM=off` alone does
+  not (p95 595 ms). The retry flaw only amplifies; with latency <= 125 ms vs a 250 ms timeout it cannot
+  fail independently. The WS2 recipe's fix is now the WS1 flag and passes via `rerun --fix`. An earlier
+  note here ("fails with both flags off") was wrong (two clean reruns pass; that run was likely affected
+  by the ledger near its memory limit). Redesigning WS2 to be independent would need full recalibration
+  (about 6-8 h) and was deliberately not done.
+- WS3 has no verified fix recipe.
 - WS3's reliable pair is not found by graph search (ranks below 30). Graph search spends its first 10
   experiments on WS1 variants; diversifying by (kind, target) shape is an untested improvement.
 - Unplanned confirmed pairs are unattributed (stopped replica + 2x load, latency + dropped connections,

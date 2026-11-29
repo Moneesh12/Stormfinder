@@ -96,6 +96,13 @@ def test_fix_flags_are_restored_even_if_the_body_fails(monkeypatch):
     assert calls == [("ledger", {"WS3_POOL_LEAK": "off"}), ("ledger", {}), "reset"]
 
 
+def test_exported_recipes_use_the_fix_that_was_shown_to_work():
+    # WS2's own flag alone does not cure the WS2 pair; the pool-size fix (WS1's flag) does.
+    assert cli.FIX_OF == {"WS1": "WS1", "WS2": "WS1"}
+    assert "WS3" not in cli.FIX_OF  # no verified fix yet
+    assert all(cli.FIX_OF[ws] in fixes.FIXES for ws in cli.FIX_OF)
+
+
 def test_every_fix_targets_the_service_that_reads_its_flag():
     assert fixes.FIXES == {
         "WS1": ("WS1_FAILOVER_CAPACITY", "payments"),

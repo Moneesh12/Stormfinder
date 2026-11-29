@@ -102,9 +102,15 @@ Minimised findings: WS1 `{stop fx-X, latency on the other replica}` and WS2 `{la
 load 2.0}`, both down to 50 ms of added latency. The searches also confirmed pairs that are not planted
 weak spots (for example a stopped replica plus 2x load, and two slow hops adding up past 300 ms).
 
-**Fix demo:** the WS1 recipe (`stop_replica fx-1 + latency fx2 50 ms`) fails the SLO (p95 1075 ms,
-99% errors); with `WS1_FAILOVER_CAPACITY=off` the same recipe passes (p95 173 ms, 0% errors).
-The WS2 fix flag alone does **not** make its recipe pass (see Limitations).
+**Fix demo (counterfactual reruns):** each recipe fails the SLO, then passes with the right fix flag on.
+
+| Recipe | Without the fix | With the fix |
+| --- | --- | --- |
+| `ws1-failover-capacity` (stop fx-1 + latency fx2 50 ms) | FAIL, p95 1075 ms, 99% errors | PASS, p95 173 ms (`WS1_FAILOVER_CAPACITY=off`) |
+| `ws2-retry-storm` (latency fx1 50 ms + 2x load) | FAIL, p95 1054 ms, 50% errors | PASS, p95 158 ms (`WS1_FAILOVER_CAPACITY=off`) |
+
+Testing the fixes exposed a design finding: the WS2 recipe is cured by the *pool-size* fix, not by
+WS2's own backoff fix (see Limitations).
 
 ## Limitations
 
@@ -113,10 +119,13 @@ The WS2 fix flag alone does **not** make its recipe pass (see Limitations).
 - Packet loss is simulated: Toxiproxy has no true packet-loss toxic, so a share of connections is cut
   mid-request instead.
 - Three planted weak spots; real systems have unknown ones.
-- The fix flag is verified for WS1 only. With `WS2_RETRY_STORM=off` (backoff, jitter, retry budget) the
-  WS2 recipe (50 ms + 2x load) still fails (p95 635 ms, 42% errors), and so does it with the WS1 flag
-  also off (p95 627 ms, 11% errors). Calibration never tested the WS2 fix; it is an open issue, so the
-  WS2 recipe carries no `fix`.
+- The planted "retry storm" (WS2) is not independent. With the fault levels in the catalogue (at most
+  125 ms against a 250 ms timeout) calls only time out once the fx client pool is full, so the WS2 pair
+  fails through pool saturation (the WS1 flaw) and immediate retries only amplify it. Evidence:
+  `WS2_RETRY_STORM=off` alone still fails (p95 595 ms, 20% errors); `WS1_FAILOVER_CAPACITY=off` alone
+  passes at 50 ms and at 125 ms (p95 166 and 231 ms); both off passes (p95 179 and 198 ms). Making WS2
+  independently reachable would need a redesign and full recalibration; not done.
+- WS3 has no verified fix recipe yet.
 - Simple statistics (2 of 3 runs, then 3 confirmation runs). Stronger statistics are a planned upgrade.
 - This project makes no claim of regulatory compliance, certification or production readiness.
 

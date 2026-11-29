@@ -56,21 +56,43 @@ All were confirmed (≥ 2 of 3 further runs breach) and every fault in them pass
 | `latency(fx,100–125) + latency(ledger,50–125)` | 304–378 ms / 0% | Two slow hops add up on top of a healthy p95 of about 110 ms. A plain latency-budget breach, not a design flaw. The 304 ms case is marginal. |
 
 I did not add these to the ground truth: CLAUDE.md forbids tuning from search results. The first three
-look like the planted flaws (small pool, no backoff) seen through other faults; attributing them with a
-fix-flag run is future work.
+look like the planted flaws (small pool, retries) seen through other faults; attributing them with a
+fix-flag run (as done for the two recipes below) is future work.
 
 ## Fix demonstration (recipes)
+
+Each recipe is re-run with `python tasks.py rerun <recipe>` and then with `--fix`:
 
 | Recipe | Without the fix | With the fix flag off |
 | --- | --- | --- |
 | `ws1-failover-capacity` (stop fx-1 + latency fx2 50 ms) | **FAIL**: p95 1075 ms, errors 99.4% | **PASS**: p95 173 ms, errors 0%, margin 0.42 (`WS1_FAILOVER_CAPACITY=off`) |
-| `ws2-retry-storm` (latency fx1 50 ms + load 2.0) | **FAIL**: p95 1159 ms, errors 98.9% | still **FAIL**: p95 635 ms, errors 42% (`WS2_RETRY_STORM=off`) |
+| `ws2-retry-storm` (latency fx1 50 ms + load 2.0) | **FAIL**: p95 1054 ms, errors 49.5% | **PASS**: p95 158 ms, errors 0%, margin 0.47 (`WS1_FAILOVER_CAPACITY=off`) |
 
-With both `WS1_FAILOVER_CAPACITY` and `WS2_RETRY_STORM` off, the WS2 recipe still fails (p95 627 ms,
-errors 11%, one diagnostic experiment). So the WS2 flag alone does not remove the cause at the lowest
-failing level, and the cause is not only the small fx pool. Calibration never tested WS2's fix, and I did
-not retune the weak spot after reading search results (CLAUDE.md Section 5), so this is an open issue.
-The WS2 recipe therefore has no `fix` entry, and `rerun --fix` refuses it.
+### Diagnosis: the WS2 pair is cured by the pool fix, not the retry fix
+
+First attempt: with only `WS2_RETRY_STORM=off` the WS2 recipe still failed. Counterfactual reruns of the
+same pair (latency fx1 50 ms + load 2.0, `python tasks.py experiment`, temporary container settings,
+all restored afterwards):
+
+| Flags set to "off" | Result |
+| --- | --- |
+| none | FAIL (p95 about 1050 ms) |
+| `WS2_RETRY_STORM` only (backoff, jitter, retry budget) | **FAIL**: p95 595 ms, 20% errors |
+| `WS1_FAILOVER_CAPACITY` only (fx pool 2 → 10) | **PASS**: p95 166 ms |
+| both | **PASS**: p95 198 and 179 ms (two runs) |
+| `WS1_FAILOVER_CAPACITY` only, at latency 125 ms + 2x load | **PASS**: p95 231 ms |
+
+Mechanism: at 2x load a replica carries about 20 calls/s; extra latency keeps each call open longer, so
+the 2-slot pool fills and calls queue. Queueing pushes calls past the 250 ms timeout, and only then do
+immediate retries amplify the load. With the catalogue's levels (at most 125 ms against a 250 ms timeout)
+calls cannot time out unless the pool is full, so the retry flaw has no independent failing condition.
+The WS2 pair is therefore a pool-capacity failure under load; retries make it worse. Making the retry storm
+independently reachable would mean changing the weak spot (for example the timeout) and recalibrating
+everything, which I did not do because it would look like tuning to the results (CLAUDE.md Section 5).
+
+An earlier version of this file claimed the WS2 recipe still failed with both flags off (p95 627 ms). Two
+clean reruns pass, so that claim was wrong; that one run most likely ran while the ledger was close to its
+memory limit (the OOM problem fixed above). The recipe's `fix` is now `WS1_FAILOVER_CAPACITY=off`.
 
 ## Honest notes
 

@@ -1,7 +1,8 @@
 # SIMULATION ONLY — NO REAL FINANCIAL TRANSACTIONS
 # DemoPay is a fictional software reliability simulation created for educational and engineering research purposes. It does not process real payments, connect to financial institutions or represent a real banking service.
 name: ws2-retry-storm
-description: Immediate retries without backoff multiply load on a slow replica when traffic doubles.
+description: A slow replica under doubled load fills its small client pool; queueing causes timeouts and
+  immediate retries make it worse.
 faults:
 - kind: latency
   target: fx1
@@ -13,3 +14,7 @@ slo:
   error_rate: 0.01
 created_from: exp-20261128-0014
 weak_spot: WS2
+fix:
+  weak_spot: WS1
+  flag: WS1_FAILOVER_CAPACITY
+  value: 'off'

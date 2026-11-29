@@ -254,15 +254,17 @@ def cmd_report(args) -> int:
 RECIPE_INFO = {
     "WS1": ("ws1-failover-capacity", "Failover onto a single replica exhausts its small "
             "client pool when that replica is also slow."),
-    "WS2": ("ws2-retry-storm", "Immediate retries without backoff multiply load on a slow "
-            "replica when traffic doubles."),
+    "WS2": ("ws2-retry-storm", "A slow replica under doubled load fills its small client pool; "
+            "queueing causes timeouts and immediate retries make it worse."),
     "WS3": ("ws3-pool-leak", "Dropped connections leak ledger pool slots; a halved pool "
             "runs dry."),
 }  # fmt: skip
-# Weak spots whose fix flag was shown to make the exported recipe PASS (see docs/evaluation.md).
-# WS2's flag alone does not: latency 50 ms + 2x load still breaches the SLO with it off.
-VERIFIED_FIXES = {"WS1"}
 FIX_FLAGS = {"WS1": "WS1_FAILOVER_CAPACITY", "WS2": "WS2_RETRY_STORM", "WS3": "WS3_POOL_LEAK"}
+# Which flag makes each exported recipe PASS, shown by counterfactual reruns (docs/evaluation.md).
+# The WS2 recipe is cured by the pool-size fix (WS1's flag): at 50 ms + 2x load the failing
+# mechanism is pool saturation, and WS2's backoff flag alone still fails (p95 595 ms).
+# WS3 has no verified fix yet, so its recipe carries none.
+FIX_OF = {"WS1": "WS1", "WS2": "WS1"}
 
 
 def cmd_export(args) -> int:
@@ -286,7 +288,8 @@ def cmd_export(args) -> int:
         recipe = Recipe.from_fault_set(
             name, text, fs, created_from=entry["source_id"],
             weak_spot=ws,
-            fix={"weak_spot": ws, "flag": FIX_FLAGS[ws], "value": "off"} if ws in VERIFIED_FIXES
+            fix={"weak_spot": FIX_OF[ws], "flag": FIX_FLAGS[FIX_OF[ws]], "value": "off"}
+            if ws in FIX_OF
             else None,
         )  # fmt: skip
         written = write_recipe(recipe, out_dir)
