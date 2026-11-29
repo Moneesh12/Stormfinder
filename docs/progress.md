@@ -173,6 +173,15 @@ Exit criteria: graph search finds 2 of 3 weak spots reliably (WS1, WS2) plus the
 - `stormfinder verify recipes/`: recipes as regression tests with JUnit XML.
 - 156 unit tests pass; ruff clean.
 
+## End-of-day audit (after attribute/verify)
+- Tests: 163 passed (156 unit + 7 integration). ruff and gitleaks clean.
+- Section 2 audit, no rule broken: published ports only on 127.0.0.1 (gateway 8080, Toxiproxy 8474,
+  Jaeger 16686); no `latest` image tags; runtime HTTP only to compose service names or 127.0.0.1; target
+  allow-list called in every injector; revert and reset in `finally`; banner in services, CLI, reports and
+  JUnit; no .env, results, reports or seed data tracked; no card/IFSC/CVV-format data; admin token compared
+  in constant time and never logged; no shell=True, eval or unsafe YAML.
+- `/security-review` could not run (no `origin/HEAD` in the repo); the checks above were done by hand.
+
 ## Next
 Prompt 5 (end-of-day audit and `/security-review`), Prompt 6 (demo rehearsal), then commit, and ask
 before publishing to GitHub.
