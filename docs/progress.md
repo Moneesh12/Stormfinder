@@ -131,6 +131,37 @@ Exit criteria: graph search finds 2 of 3 weak spots reliably (WS1, WS2) plus the
 - Random-search comparison is a single seed so far.
 - Not committed yet.
 
-## Next: Day 4 (switch back to Sonnet 5.5, medium effort)
-HTML report, recipe export and rerun, fix demo, `demo` task, evaluation over 3 random seeds, README
-results and limitations, gitleaks scan.
+## Day 4 — report, recipes, fix demo, demo task, evaluation, README (2026-11-29) — DONE
+
+### Done
+- `stormfinder/report/` (offline HTML, inline SVG graph, no JavaScript), `export.py` (recipe YAML),
+  `fixes.py` (fix flag on one local container, always restored), CLI `report`, `export`, `rerun [--fix]`,
+  `evaluate [--markdown]`, `tasks.py demo` and `tasks.py scan` (gitleaks v8.28.0 in Docker).
+- Recipes: `recipes/ws1-failover-capacity.yaml`, `recipes/ws2-retry-storm.yaml`.
+- `docs/evaluation.md`, `docs/architecture.md`, README finished (results, limitations, roadmap).
+- Random seeds 1, 2, 3 run (budget 30): median first finding graph **2** vs random **4**.
+- `python tasks.py demo` ran end to end in 661 s (results cached): baseline 20/20 PASS, graph search,
+  minimise, report, WS1 recipe FAIL, with fix PASS, reset.
+- 143 tests pass (136 unit, 7 integration); ruff clean; gitleaks clean (history + working tree).
+
+### Problems found and fixed
+- Ledger container was OOM-killed after ~10 h (unbounded in-memory entries). `reset` now starts it if down
+  and restarts it after 100,000 writes. Seeds 2 and 3 were rerun after the fix.
+- Report baseline table only counted results tagged "baseline"; now any valid single-fault result.
+- gitleaks flagged 50 fictional tokens in git-ignored `data/seed.json`; allowlisted with a comment.
+
+### Open issues
+- **WS2 fix does not pass its recipe:** `WS2_RETRY_STORM=off` leaves latency 50 + load 2.0 failing (p95
+  635 ms), also with the WS1 flag off (p95 627 ms). Never tested in calibration; not retuned (Section 5).
+  WS2 recipe has no `fix`; `rerun --fix` refuses it.
+- WS3's reliable pair is not found by graph search (ranks below 30). Graph search spends its first 10
+  experiments on WS1 variants; diversifying by (kind, target) shape is an untested improvement.
+- Unplanned confirmed pairs are unattributed (stopped replica + 2x load, latency + dropped connections,
+  two slow hops). Not added to the ground truth.
+- The demo was not tested from a clean clone (needs hours without cached results).
+- Evaluation is one graph search and 3 random seeds; not a statistical proof.
+- Not committed or pushed. Section 13 checklist: see the Day 4 report to the user.
+
+## Next
+Prompt 5 (end-of-day audit and `/security-review`), Prompt 6 (demo rehearsal), then commit, and ask
+before publishing to GitHub.

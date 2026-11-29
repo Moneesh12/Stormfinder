@@ -38,6 +38,9 @@ LEDGER_POOL_CODE = (
 )
 
 
+LEDGER_MAX_WRITES = 100_000  # restart the ledger after this many writes (memory guard)
+
+
 class TaskError(RuntimeError):
     """A task failed with a message meant for the user."""
 
@@ -110,6 +113,8 @@ def ensure_ledger_clean(settle_s: float = 3.0) -> bool:
     deadline = time.time() + settle_s
     while True:
         state = set_ledger_pool("stats")
+        if state.get("writes", 0) > LEDGER_MAX_WRITES:
+            break  # the in-memory store grows with every write; start fresh before it hits 192m
         if state["in_use"] == 0 and state["waiting"] == 0:
             return False
         if time.time() >= deadline:
@@ -148,8 +153,8 @@ def reset(verbose: bool = True) -> None:
         if verbose:
             print(msg)
 
-    say("reset: starting fx replicas")
-    compose("start", *FX_SERVICES, capture=True)
+    say("reset: starting fx replicas and the ledger (no-op if already running)")
+    compose("start", *FX_SERVICES, "ledger", capture=True)
     say("reset: removing all Toxiproxy toxics and re-enabling proxies")
     try:
         http_json(f"{TOXIPROXY_URL}/reset", method="POST")

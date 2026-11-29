@@ -1,0 +1,22 @@
+# SIMULATION ONLY — NO REAL FINANCIAL TRANSACTIONS
+# DemoPay is a fictional software reliability simulation created for educational and engineering research purposes. It does not process real payments, connect to financial institutions or represent a real banking service.
+name: ws1-failover-capacity
+description: Failover onto a single replica exhausts its small client pool when that replica is also slow.
+faults:
+- kind: stop_replica
+  target: fx-1
+  level: 'on'
+- kind: latency
+  target: fx2
+  level: 50
+load: 1.0
+expected: FAIL
+slo:
+  p95_ms: 300
+  error_rate: 0.01
+created_from: exp-20261128-0002
+weak_spot: WS1
+fix:
+  weak_spot: WS1
+  flag: WS1_FAILOVER_CAPACITY
+  value: 'off'

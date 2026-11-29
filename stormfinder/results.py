@@ -45,6 +45,7 @@ def find_cached(
             result.faults == wanted
             and result.config_hash == config_hash
             and result.verdict != "INVALID"
+            and not result.extra.get("fix")  # measured with a fix on: not the system under test
         ):
             return result
     return None

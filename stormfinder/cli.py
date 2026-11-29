@@ -4,9 +4,10 @@ python -m stormfinder topology [--refresh]
 python -m stormfinder baseline [--resume]
 python -m stormfinder search --strategy graph|random --budget 30 --seed 42 [--no-cache]
 python -m stormfinder minimize <result-id | search-id>
-python -m stormfinder evaluate <search-id> [<search-id> ...]
-python -m stormfinder report <search-id>      (Day 4)
-python -m stormfinder rerun <recipe.yaml>     (Day 4)
+python -m stormfinder evaluate [<search-id> ...] [--markdown]
+python -m stormfinder export <search-id>      (writes recipes/*.yaml)
+python -m stormfinder report <search-id>      (writes reports/<search-id>.html)
+python -m stormfinder rerun <recipe.yaml> [--fix]
 """
 
 from __future__ import annotations
@@ -188,39 +189,148 @@ def unique_shapes(sources: list, catalogue: dict) -> list:
     return [src for _, src in best.values()]
 
 
+def _found_text(s) -> str:
+    found = ", ".join(f"{ws} (#{i})" for ws, i in sorted(s.reliable.items())) or "none"
+    if s.flaky:
+        found += " + flaky " + ", ".join(f"{ws} (#{i})" for ws, i in sorted(s.flaky.items()))
+    return found
+
+
 def cmd_evaluate(args) -> int:
-    from stormfinder.evaluation import classify, load_ground_truth
+    from stormfinder.evaluation import collect_searches, median_first_finding, summarise
     from stormfinder.search import load_search
 
-    truth = load_ground_truth()
-    print(
-        f"{'search':<28} {'strategy':<8} {'exps':>4} {'1st find':>8} {'finds':>5} "
-        f"{'unplanned':>9}  weak spots (experiment of first hit)"
+    cfg = load_config()
+    records = (
+        [load_search(sid) for sid in args.searches]
+        if args.searches
+        else collect_searches(results.RESULTS_DIR, cfg.config_hash, cfg.budget)
     )
-    for sid in args.searches:
-        rec = load_search(sid)
-        reliable, flaky, unplanned = {}, {}, 0
-        for step in rec.findings:
-            ws, ok = classify(step.faults, truth, shape_only=True)
-            if ws is None:
-                unplanned += 1
-                continue
-            bucket = reliable if ok else flaky
-            bucket.setdefault(ws, step.index)
-        found = ", ".join(f"{ws} (#{i})" for ws, i in sorted(reliable.items())) or "none"
-        extra = {ws: i for ws, i in flaky.items() if ws not in reliable}
-        if extra:
-            found += " + flaky " + ", ".join(f"{ws} (#{i})" for ws, i in sorted(extra.items()))
+    rows = [summarise(rec) for rec in records]
+    if args.markdown:
+        print("| Search | Strategy | Seed | Experiments | First finding | Findings | Unplanned | "
+              "Documented weak spots (experiment of first hit) |")  # fmt: skip
+        print("| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |")
+        for s in rows:
+            print(
+                f"| {s.id} | {s.strategy} | {'-' if s.strategy == 'graph' else s.seed} | "
+                f"{s.experiments} | {s.first_finding or 'none'} | {s.findings} | {s.unplanned} | "
+                f"{_found_text(s)} |"
+            )
+    else:
         print(
-            f"{rec.id:<28} {rec.strategy:<8} {len(rec.steps):>4} "
-            f"{str(rec.first_finding_index):>8} {len(rec.findings):>5} {unplanned:>9}  {found}"
+            f"{'search':<28} {'strategy':<8} {'seed':>4} {'exps':>4} {'1st find':>8} {'finds':>5} "
+            f"{'unplanned':>9}  weak spots (experiment of first hit)"
+        )
+        for s in rows:
+            seed = "-" if s.strategy == "graph" else s.seed
+            print(
+                f"{s.id:<28} {s.strategy:<8} {seed!s:>4} {s.experiments:>4} "
+                f"{s.first_finding or 'none'!s:>8} {s.findings:>5} {s.unplanned:>9}  "
+                f"{_found_text(s)}"
+            )
+    graph = [s for s in rows if s.strategy == "graph"]
+    rand = [s for s in rows if s.strategy == "random" and s.seed in args.median_seeds]
+    if graph and rand:
+        print(
+            f"\nmedian experiments to first finding: graph {median_first_finding(graph):g}, "
+            f"random {median_first_finding(rand):g} (seeds {sorted(s.seed for s in rand)})"
         )
     return 0
 
 
-def cmd_later(args) -> int:
-    print(f"`{args.command}` is part of Day 4 (HTML report, recipe export and rerun).")
+def cmd_report(args) -> int:
+    from stormfinder.report import ReportError, build_report
+
+    try:
+        path = build_report(args.search, load_config())
+    except (ReportError, FileNotFoundError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"wrote {path.relative_to(results.RESULTS_DIR.parent)} (open it in a browser; offline)")
     return 0
+
+
+RECIPE_INFO = {
+    "WS1": ("ws1-failover-capacity", "Failover onto a single replica exhausts its small "
+            "client pool when that replica is also slow."),
+    "WS2": ("ws2-retry-storm", "Immediate retries without backoff multiply load on a slow "
+            "replica when traffic doubles."),
+    "WS3": ("ws3-pool-leak", "Dropped connections leak ledger pool slots; a halved pool "
+            "runs dry."),
+}  # fmt: skip
+# Weak spots whose fix flag was shown to make the exported recipe PASS (see docs/evaluation.md).
+# WS2's flag alone does not: latency 50 ms + 2x load still breaches the SLO with it off.
+VERIFIED_FIXES = {"WS1"}
+FIX_FLAGS = {"WS1": "WS1_FAILOVER_CAPACITY", "WS2": "WS2_RETRY_STORM", "WS3": "WS3_POOL_LEAK"}
+
+
+def cmd_export(args) -> int:
+    from pathlib import Path
+
+    from stormfinder.export import RECIPES_DIR, Recipe, write_recipe
+
+    path = results.RESULTS_DIR / f"min-{args.search}.json"
+    if not path.exists():
+        print(f"error: run `stormfinder minimize {args.search}` first", file=sys.stderr)
+        return 1
+    out_dir = Path(args.out) if args.out else RECIPES_DIR
+    seen: set[str] = set()
+    for entry in json.loads(path.read_text(encoding="utf-8")):
+        ws = entry.get("weak_spot")
+        if not (ws and entry.get("reliable_match") and entry["confirmed"]) or ws in seen:
+            continue
+        seen.add(ws)
+        name, text = RECIPE_INFO[ws]
+        fs = FaultSet.of(FaultAtom.from_dict(f) for f in entry["lowest_levels"])
+        recipe = Recipe.from_fault_set(
+            name, text, fs, created_from=entry["source_id"],
+            weak_spot=ws,
+            fix={"weak_spot": ws, "flag": FIX_FLAGS[ws], "value": "off"} if ws in VERIFIED_FIXES
+            else None,
+        )  # fmt: skip
+        written = write_recipe(recipe, out_dir)
+        print(f"wrote {written}  ({_label(recipe.faults)} + load {recipe.load})")
+    if not seen:
+        print("no confirmed documented weak spot to export")
+    return 0
+
+
+def cmd_rerun(args) -> int:
+    from pathlib import Path
+
+    from stormfinder.export import SLO, RecipeError, read_recipe
+    from stormfinder.fixes import fix_enabled
+    from stormfinder.runner import Runner
+
+    try:
+        recipe = read_recipe(Path(args.recipe))
+    except (RecipeError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if recipe.slo != SLO:  # the SLO is never tuned to make a recipe pass (CLAUDE.md 19.7)
+        print("error: recipe SLO differs from the project SLO (p95 < 300 ms, errors < 1%)",
+              file=sys.stderr)  # fmt: skip
+        return 1
+    runner = Runner()
+    expected = "PASS" if args.fix else recipe.expected
+    print(f"recipe {recipe.name}: {recipe.description}")
+    print(f"faults: {recipe.fault_set().label()}   expected: {expected}", flush=True)
+    if args.fix:
+        if not recipe.fix:
+            print("error: this recipe has no fix defined", file=sys.stderr)
+            return 1
+        with fix_enabled(recipe.fix["weak_spot"]) as desc:
+            print(f"fix on: {desc}", flush=True)
+            result = runner.run(recipe.fault_set(), strategy="rerun", reasons=[f"fix {desc}"])
+            result.extra["fix"] = desc  # never reused as a cached measurement of the flawed system
+            results.save(result)
+    else:
+        result = runner.run(recipe.fault_set(), strategy="rerun", reasons=["recipe rerun"])
+    print_result(result)
+    ok = result.verdict == expected
+    print(f"{'OK' if ok else 'UNEXPECTED'}: verdict {result.verdict}, expected {expected}")
+    return 0 if ok else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -245,12 +355,22 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--resume", action="store_true", help="skip shapes already minimised")
     m.set_defaults(fn=cmd_minimize)
     e = sub.add_parser("evaluate", help="compare searches against the documented weak spots")
-    e.add_argument("searches", nargs="+")
+    e.add_argument("searches", nargs="*", help="search ids (default: all finished searches)")
+    e.add_argument("--markdown", action="store_true", help="print a Markdown table")
+    e.add_argument("--median-seeds", type=int, nargs="+", default=[1, 2, 3],
+                   help="random seeds that count towards the median")  # fmt: skip
     e.set_defaults(fn=cmd_evaluate)
-    for name in ("report", "rerun"):
-        later = sub.add_parser(name, help="Day 4")
-        later.add_argument("arg", nargs="?")
-        later.set_defaults(fn=cmd_later)
+    r = sub.add_parser("report", help="write the offline HTML report for a minimised search")
+    r.add_argument("search", help="search id (minimize it first)")
+    r.set_defaults(fn=cmd_report)
+    x = sub.add_parser("export", help="write recipes (recipes/*.yaml) from a minimised search")
+    x.add_argument("search", help="search id (minimize it first)")
+    x.add_argument("--out", help="output directory (default: recipes/)")
+    x.set_defaults(fn=cmd_export)
+    rr = sub.add_parser("rerun", help="re-run a recipe; --fix turns the weak spot's fix on")
+    rr.add_argument("recipe", help="path to recipes/<name>.yaml")
+    rr.add_argument("--fix", action="store_true", help="switch the fix flag on (expects PASS)")
+    rr.set_defaults(fn=cmd_rerun)
     return p
 
 

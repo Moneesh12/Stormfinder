@@ -33,6 +33,57 @@ def test_shape_only_ignores_levels_but_not_kinds_or_targets():
                     shape_only=True) == ("WS2", True)  # fmt: skip
 
 
+def _record(sid, strategy, seed, first, budget=30, finished="t", config="h"):
+    from stormfinder.search import SearchRecord, SearchStep
+
+    rec = SearchRecord(sid, strategy, seed, budget, config, "s", finished)
+    pair = [f("stop_replica", "fx-2", "on"), f("latency", "fx1", 100)]
+    other = [f("latency", "fx1", 100), f("conn_fault", "fx2", 10)]
+    for i in range(1, 4):
+        hit = first is not None and i >= first
+        rec.steps.append(SearchStep(i, f"e{i}", pair if i == first else other, 0.0, [],
+                                    "FAIL" if hit else "PASS", hit, False))  # fmt: skip
+    return rec
+
+
+def test_summarise_counts_weak_spots_unplanned_and_first_hit():
+    from stormfinder.evaluation import summarise
+
+    s = summarise(_record("s", "graph", None, 2))
+    assert (s.first_finding, s.experiments) == (2, 3)
+    assert s.reliable == {"WS1": 2}
+    assert s.unplanned == 1  # step 3 is the confirmed non-weak-spot pair
+    assert summarise(_record("s", "random", 1, None)).first_finding is None
+
+
+def test_median_counts_a_search_that_found_nothing_as_infinite():
+    from stormfinder.evaluation import median_first_finding, summarise
+
+    rows = [summarise(_record(f"s{i}", "random", i, first)) for i, first in enumerate([3, 1, None])]
+    assert median_first_finding(rows) == 3
+    assert median_first_finding(rows[:1] + rows[2:]) == float("inf")
+    assert median_first_finding([]) is None
+
+
+def test_collect_searches_keeps_latest_graph_and_latest_per_seed(tmp_path):
+    from stormfinder.evaluation import collect_searches
+    from stormfinder.search import save_search
+
+    for sid, strat, seed, kw in [
+        ("search-1-graph", "graph", 42, {}),
+        ("search-2-graph", "graph", 42, {}),  # newer graph search wins
+        ("search-3-random", "random", 2, {}),
+        ("search-4-random", "random", 1, {}),
+        ("search-5-random", "random", 1, {}),  # newer, same seed
+        ("search-6-random", "random", 3, {"finished": ""}),  # unfinished: ignored
+        ("search-7-random", "random", 4, {"config": "other"}),  # other config: ignored
+        ("search-8-random", "random", 5, {"budget": 10}),  # other budget: ignored
+    ]:
+        save_search(_record(sid, strat, seed, 1, **kw), tmp_path)
+    got = [r.id for r in collect_searches(tmp_path, "h", 30)]
+    assert got == ["search-2-graph", "search-5-random", "search-3-random"]
+
+
 def test_unique_shapes_keeps_the_highest_levels():
     from types import SimpleNamespace
 

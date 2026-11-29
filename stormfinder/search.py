@@ -86,6 +86,14 @@ def next_search_id(results_dir: Path, strategy: str) -> str:
     return f"search-{stamp}-{n:03d}-{strategy}"
 
 
+def latest_search_id(strategy: str, results_dir: Path = results.RESULTS_DIR) -> str | None:
+    """Id of the newest finished search of this strategy, or None."""
+    for path in sorted(results_dir.glob(f"search-*-{strategy}.json"), reverse=True):
+        if load_search(path.stem, results_dir).finished_at:
+            return path.stem
+    return None
+
+
 def save_search(record: SearchRecord, results_dir: Path) -> Path:
     path = results_dir / f"{record.id}.json"
     path.write_text(json.dumps(record.to_dict(), indent=2), encoding="utf-8")

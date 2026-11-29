@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
+import statistics
+from dataclasses import dataclass, field
 from itertools import permutations
 from pathlib import Path
 
 import yaml
 
 from stormfinder import environment
+from stormfinder.search import SearchRecord
 
 GROUND_TRUTH = environment.ROOT / "docs" / "ground-truth.yaml"
 
@@ -34,6 +38,65 @@ def matches(faults: list[dict], pattern: list[dict], shape_only: bool = False) -
         return False
     return any(all(_atom_ok(a, c, shape_only) for a, c in zip(p, pattern, strict=True))
                for p in permutations(faults))  # fmt: skip
+
+
+@dataclass
+class SearchSummary:
+    """One search judged against the ground truth (weak spots by shape, not level)."""
+
+    id: str
+    strategy: str
+    seed: int | None
+    experiments: int
+    first_finding: int | None
+    findings: int
+    unplanned: int
+    reliable: dict[str, int] = field(default_factory=dict)  # weak spot -> experiment of first hit
+    flaky: dict[str, int] = field(default_factory=dict)  # only a flaky pattern was hit
+
+
+def summarise(rec: SearchRecord, truth: dict | None = None) -> SearchSummary:
+    truth = truth or load_ground_truth()
+    reliable: dict[str, int] = {}
+    flaky: dict[str, int] = {}
+    unplanned = 0
+    for step in rec.findings:
+        ws, ok = classify(step.faults, truth, shape_only=True)
+        if ws is None:
+            unplanned += 1
+            continue
+        (reliable if ok else flaky).setdefault(ws, step.index)
+    flaky = {ws: i for ws, i in flaky.items() if ws not in reliable}
+    return SearchSummary(
+        rec.id,
+        rec.strategy,
+        rec.seed,
+        len(rec.steps),
+        rec.first_finding_index,
+        len(rec.findings),
+        unplanned,
+        reliable,
+        flaky,
+    )
+
+
+def collect_searches(results_dir: Path, config_hash: str, budget: int) -> list[SearchRecord]:
+    """Finished searches under this config: the latest graph one and the latest per random seed."""
+    latest: dict[tuple, SearchRecord] = {}
+    for path in sorted(results_dir.glob("search-*.json")):
+        rec = SearchRecord.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        if rec.config_hash != config_hash or rec.budget != budget or not rec.finished_at:
+            continue
+        latest[(rec.strategy, rec.seed if rec.strategy == "random" else None)] = rec
+    return sorted(latest.values(), key=lambda r: (r.strategy != "graph", r.seed or 0))
+
+
+def median_first_finding(summaries: list[SearchSummary]) -> float | None:
+    """Median experiments to the first finding; a search that found nothing counts as infinity."""
+    if not summaries:
+        return None
+    values = [s.first_finding if s.first_finding is not None else float("inf") for s in summaries]
+    return statistics.median(values)
 
 
 def classify(

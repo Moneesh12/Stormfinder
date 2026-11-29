@@ -5,7 +5,7 @@ SIMULATION ONLY - NO REAL FINANCIAL TRANSACTIONS
 
 Usage: python tasks.py <command>
 Commands: setup, seed, up, down, reset, load, slo, baseline, aa, experiment,
-          topology, search, minimize, evaluate, test, lint
+          topology, search, minimize, evaluate, export, report, rerun, demo, test, lint
 """
 
 from __future__ import annotations
@@ -207,6 +207,60 @@ def cmd_stormfinder(args: argparse.Namespace) -> None:
         raise SystemExit(code)
 
 
+def _sf(*argv: str) -> None:
+    """Run one StormFinder CLI command in-process; a non-zero exit stops the demo."""
+    from stormfinder import cli
+
+    print(f"\n$ stormfinder {' '.join(argv)}", flush=True)
+    ns = cli.build_parser().parse_args(list(argv))
+    code = ns.fn(ns)
+    if code:
+        raise TaskError(f"stormfinder {' '.join(argv)} failed (exit {code})")
+
+
+def cmd_demo(args: argparse.Namespace) -> None:
+    """up, baseline, graph search, minimise, report, rerun (fails), rerun with fix (passes)."""
+    from stormfinder.search import latest_search_id
+
+    recipe = str(ROOT / "recipes" / "ws1-failover-capacity.yaml")
+    try:
+        print("== 1/7 start DemoPay")
+        cmd_up(args)
+        print("== 2/7 single-fault baseline (cached results are reused)")
+        _sf("baseline", "--resume")
+        print("== 3/7 graph-guided search (budget 30)")
+        _sf("search", "--strategy", "graph", "--budget", "30")
+        search_id = latest_search_id("graph")
+        if search_id is None:
+            raise TaskError("graph search left no finished record")
+        print("== 4/7 minimise every confirmed finding")
+        _sf("minimize", search_id, "--resume")
+        print("== 5/7 offline report")
+        _sf("report", search_id)
+        print("== 6/7 rerun the saved recipe: it should FAIL the SLO")
+        _sf("rerun", recipe)
+        print("== 7/7 rerun with the weak spot's fix flag on: it should PASS")
+        _sf("rerun", recipe, "--fix")
+    finally:
+        print("\nresetting the environment")
+        environment.reset(verbose=True)
+    print(f"\ndemo done. Report: reports/{search_id}.html")
+
+
+GITLEAKS_IMAGE = "zricethezav/gitleaks:v8.28.0"
+
+
+def cmd_scan(_: argparse.Namespace) -> None:
+    """Secret scan with gitleaks (Docker): git history, then the working tree."""
+    base = ["docker", "run", "--rm", "-v", f"{ROOT}:/repo", GITLEAKS_IMAGE]
+    common = ["--config", "/repo/.gitleaks.toml", "--redact", "--no-banner", "--exit-code", "1"]
+    print("gitleaks: scanning git history")
+    run([*base, "git", *common, "/repo"])
+    print("gitleaks: scanning the working tree")
+    run([*base, "dir", *common, "/repo"])
+    print("gitleaks: no leaks found")
+
+
 def cmd_test(args: argparse.Namespace) -> None:
     target = ["tests"] if args.integration else ["tests/unit"]
     run([venv_python(), "-m", "pytest", "-q", *target])
@@ -228,7 +282,9 @@ def build_parser() -> argparse.ArgumentParser:
         ("down", cmd_down, "stop DemoPay"),
         ("reset", cmd_reset, "restore replicas, toxics and pool settings"),
         ("slo", cmd_slo, "judge the last k6 run against the SLO"),
+        ("demo", cmd_demo, "up, baseline, search, minimise, report, rerun, rerun with fix"),
         ("lint", cmd_lint, "ruff check and format check"),
+        ("scan", cmd_scan, "gitleaks secret scan (Docker container)"),
     ]:
         sub.add_parser(name, help=help_).set_defaults(fn=fn)
     p_load = sub.add_parser("load", help="run the k6 payment journey")
@@ -246,7 +302,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("-f", "--fault", action="append", default=[], help="kind:target:level")
     p_exp.add_argument("--load", type=float, default=1.0, help="load multiplier (e.g. 2.0)")
     p_exp.set_defaults(fn=cmd_experiment)
-    for name in ("topology", "search", "minimize", "evaluate"):
+    for name in ("topology", "search", "minimize", "evaluate", "report", "export", "rerun"):
         p_sf = sub.add_parser(name, help=f"stormfinder {name} (see python -m stormfinder -h)")
         p_sf.add_argument("rest", nargs=argparse.REMAINDER)
         p_sf.set_defaults(fn=cmd_stormfinder)
