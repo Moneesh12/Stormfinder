@@ -70,6 +70,8 @@ python tasks.py report <search-id>                                 # reports/<se
 python tasks.py export <search-id>                                 # recipes/*.yaml
 python tasks.py rerun recipes/ws1-failover-capacity.yaml           # expected: FAIL
 python tasks.py rerun recipes/ws1-failover-capacity.yaml --fix     # expected: PASS
+python tasks.py attribute search-20261128-001-graph                # which fix cures each failure
+python tasks.py verify recipes                                     # recipes as regression tests (JUnit XML)
 python tasks.py evaluate --markdown                                # graph vs random table
 python tasks.py reset                                              # restore everything
 ```
@@ -108,6 +110,13 @@ weak spots (for example a stopped replica plus 2x load, and two slow hops adding
 | --- | --- | --- |
 | `ws1-failover-capacity` (stop fx-1 + latency fx2 50 ms) | FAIL, p95 1075 ms, 99% errors | PASS, p95 173 ms (`WS1_FAILOVER_CAPACITY=off`) |
 | `ws2-retry-storm` (latency fx1 50 ms + 2x load) | FAIL, p95 1054 ms, 50% errors | PASS, p95 158 ms (`WS1_FAILOVER_CAPACITY=off`) |
+
+**Root-cause attribution:** `stormfinder attribute` turns each fix flag on, one at a time, and reports
+which one cures a failure. On the seven graph-search findings it blamed WS1 for six and WS3 for one; both
+WS2 pairs were cured by the WS1 fix, matching the manual diagnosis. Two slow hops (fx and ledger, 125 ms
+each) were cured by nothing, because they simply use up the latency budget. One pair (latency fx1 100 +
+dropped connections on fx2) was inconclusive: its outcome depended on container state
+(`docs/evaluation.md`).
 
 Testing the fixes exposed a design finding: the WS2 recipe is cured by the *pool-size* fix, not by
 WS2's own backoff fix (see Limitations).

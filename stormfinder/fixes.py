@@ -1,7 +1,7 @@
-"""Switch a planted weak spot's fix flag on, locally, and always restore the defaults.
+"""Switch planted weak spots' fix flags on, locally, and always restore the defaults.
 
 SIMULATION ONLY - NO REAL FINANCIAL TRANSACTIONS
-A fix recreates one local DemoPay container with the weak spot's flag set to "off" (the
+A fix recreates the one local DemoPay container that reads the flag with the flag set to "off" (the
 flaw removed). No network is involved beyond the local Docker daemon.
 """
 
@@ -46,14 +46,27 @@ def _recreate(service: str, flags: dict[str, str]) -> None:
 
 
 @contextmanager
-def fix_enabled(weak_spot: str) -> Iterator[str]:
-    """Run the body with `weak_spot`'s flag set to "off"; defaults are restored on exit."""
-    if weak_spot not in FIXES:
-        raise FixError(f"unknown weak spot {weak_spot!r}; choose one of {', '.join(FIXES)}")
-    flag, service = FIXES[weak_spot]
-    _recreate(service, {flag: "off"})
+def fix_enabled(*weak_spots: str) -> Iterator[str]:
+    """Run the body with every named weak spot's flag set to "off"; defaults are restored on exit.
+
+    Several fixes at once are grouped per service, so each container is recreated only once.
+    """
+    if not weak_spots:
+        raise FixError("name at least one weak spot to fix")
+    unknown = [ws for ws in weak_spots if ws not in FIXES]
+    if unknown:
+        raise FixError(f"unknown weak spot {unknown[0]!r}; choose from {', '.join(FIXES)}")
+    per_service: dict[str, dict[str, str]] = {}
+    for ws in weak_spots:
+        flag, service = FIXES[ws]
+        per_service.setdefault(service, {})[flag] = "off"
+    done: list[str] = []
     try:
-        yield f"{flag}=off on {service}"
+        for service, flags in per_service.items():
+            done.append(service)  # restore it even if recreating it failed half way
+            _recreate(service, flags)
+        yield ", ".join(f"{flag}=off on {svc}" for svc, fl in per_service.items() for flag in fl)
     finally:
-        _recreate(service, {})  # back to the configured value (.env, default "on")
+        for service in done:
+            _recreate(service, {})  # back to the configured value (.env, default "on")
         environment.reset(verbose=False)

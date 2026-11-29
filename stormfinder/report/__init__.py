@@ -6,10 +6,12 @@ SIMULATION ONLY - NO REAL FINANCIAL TRANSACTIONS
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
 from stormfinder import environment, results
+from stormfinder.attribution import load_attributions
 from stormfinder.config import Config
 from stormfinder.evaluation import collect_searches, summarise
 from stormfinder.export import RECIPES_DIR, RecipeError, read_recipe
@@ -87,11 +89,16 @@ def build_data(
     by_id = {r.id: r for r in results.load_all(results_dir)}
     steps = {s.result_id: s for s in record.steps}
     recipes = _recipes_by_weak_spot(recipes_dir)
+    causes = {
+        fault_key(a.faults): a
+        for a in load_attributions(results_dir / f"attribution-{search_id}.json")
+    }
     findings = []
     for entry in json.loads(min_path.read_text(encoding="utf-8")):
         source = by_id.get(entry["source_id"])
         step = steps.get(entry["source_id"])
         ws = entry.get("weak_spot") if entry.get("reliable_match") else None
+        cause = causes.get(fault_key(entry["lowest_levels"]))
         findings.append(
             FindingView(
                 minimal=entry["minimal"],
@@ -104,6 +111,8 @@ def build_data(
                 runs=source.runs if source else [],
                 recipe=recipes.get(ws) if ws else None,
                 borderline=entry.get("unconfirmed_lower", []),
+                root_cause=cause.root_cause if cause else None,
+                trials=[asdict(t) for t in cause.trials] if cause else [],
             )
         )
     finished = collect_searches(results_dir, config.config_hash, record.budget)

@@ -5,6 +5,7 @@ python -m stormfinder baseline [--resume]
 python -m stormfinder search --strategy graph|random --budget 30 --seed 42 [--no-cache]
 python -m stormfinder minimize <result-id | search-id>
 python -m stormfinder evaluate [<search-id> ...] [--markdown]
+python -m stormfinder attribute <search-id> | -f kind:target:level ... [--load 2.0]
 python -m stormfinder export <search-id>      (writes recipes/*.yaml)
 python -m stormfinder report <search-id>      (writes reports/<search-id>.html)
 python -m stormfinder rerun <recipe.yaml> [--fix]
@@ -239,6 +240,64 @@ def cmd_evaluate(args) -> int:
     return 0
 
 
+def cmd_attribute(args) -> int:
+    from stormfinder.attribution import (
+        MECHANISM,
+        Trial,
+        attribute,
+        load_attributions,
+        save_attributions,
+    )
+    from stormfinder.fixes import fix_enabled
+    from stormfinder.planner.base import fault_key
+    from stormfinder.runner import Runner
+
+    if args.search:
+        path = results.RESULTS_DIR / f"min-{args.search}.json"
+        if not path.exists():
+            print(f"error: run `stormfinder minimize {args.search}` first", file=sys.stderr)
+            return 1
+        entries = [e for e in json.loads(path.read_text(encoding="utf-8")) if e["confirmed"]]
+        sets = [FaultSet.of(FaultAtom.from_dict(f) for f in e["lowest_levels"]) for e in entries]
+        out_name = f"attribution-{args.search}.json"
+    elif args.fault:
+        atoms = [FaultAtom.parse(f) for f in args.fault]
+        if args.load != 1.0:
+            atoms.append(FaultAtom("load", "journey", args.load))
+        sets = [FaultSet.of(atoms)]
+        out_name = "attribution-manual.json"
+    else:
+        print("error: give a search id or at least one -f kind:target:level", file=sys.stderr)
+        return 1
+
+    out_path = results.RESULTS_DIR / out_name
+    done = load_attributions(out_path)
+    seen = {fault_key(a.faults) for a in done}
+    runner = Runner()
+    print(f"{len(sets)} fault sets; each is re-run with every fix on, one at a time", flush=True)
+    for i, fs in enumerate(sets, 1):
+        print(f"[{i}/{len(sets)}] {fs.label()}", flush=True)
+        if fault_key(fs) in seen:
+            print("   already attributed (resumed)", flush=True)
+            continue
+
+        def show(t: Trial) -> None:
+            print(
+                f"   fix {'+'.join(t.fixes):<8} -> {t.verdict:<4} p95={_fmt(t.p95_ms, '.0f')} ms "
+                f"err={_fmt(t.error_rate, '.4f')}",
+                flush=True,
+            )
+
+        result = attribute(fs, runner, fix_enabled, on_trial=show)
+        print(f"   root cause: {result.root_cause}", flush=True)
+        done.append(result)
+        seen.add(fault_key(fs))
+        save_attributions(out_path, done)  # save after each fault set
+    print(f"\nsaved {out_path.relative_to(results.RESULTS_DIR.parent)}")
+    print("fixes: " + "; ".join(f"{ws} = {text}" for ws, text in MECHANISM.items()))
+    return 0
+
+
 def cmd_report(args) -> int:
     from stormfinder.report import ReportError, build_report
 
@@ -336,6 +395,31 @@ def cmd_rerun(args) -> int:
     return 0 if ok else 1
 
 
+def cmd_verify(args) -> int:
+    from pathlib import Path
+
+    from stormfinder.fixes import fix_enabled
+    from stormfinder.runner import Runner
+    from stormfinder.verify import Case, to_junit, verify_all
+
+    directory = Path(args.recipes)
+    if not directory.is_dir():
+        print(f"error: {directory} is not a directory of recipes", file=sys.stderr)
+        return 1
+
+    def show(c: Case) -> None:
+        print(f"  {'ok  ' if c.ok else 'FAIL'} {c.name:<40} expected {c.expected}, got "
+              f"{c.verdict}  {c.detail}", flush=True)  # fmt: skip
+
+    cases = verify_all(directory, Runner(), fix_enabled, on_case=show)
+    out = Path(args.junit)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(to_junit(cases), encoding="utf-8")
+    bad = [c for c in cases if not c.ok]
+    print(f"\n{len(cases) - len(bad)}/{len(cases)} recipe checks as expected; JUnit XML: {out}")
+    return 1 if bad or not cases else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="stormfinder", description="StormFinder Lite (SIMULATION ONLY)"
@@ -363,6 +447,11 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--median-seeds", type=int, nargs="+", default=[1, 2, 3],
                    help="random seeds that count towards the median")  # fmt: skip
     e.set_defaults(fn=cmd_evaluate)
+    a = sub.add_parser("attribute", help="find which fix cures each failure (counterfactuals)")
+    a.add_argument("search", nargs="?", help="search id (minimize it first), or use -f")
+    a.add_argument("-f", "--fault", action="append", default=[], help="kind:target:level")
+    a.add_argument("--load", type=float, default=1.0, help="load multiplier with -f")
+    a.set_defaults(fn=cmd_attribute)
     r = sub.add_parser("report", help="write the offline HTML report for a minimised search")
     r.add_argument("search", help="search id (minimize it first)")
     r.set_defaults(fn=cmd_report)
@@ -374,6 +463,10 @@ def build_parser() -> argparse.ArgumentParser:
     rr.add_argument("recipe", help="path to recipes/<name>.yaml")
     rr.add_argument("--fix", action="store_true", help="switch the fix flag on (expects PASS)")
     rr.set_defaults(fn=cmd_rerun)
+    v = sub.add_parser("verify", help="re-run every recipe in a folder; JUnit XML; exit 1 on drift")
+    v.add_argument("recipes", nargs="?", default="recipes", help="folder of recipe YAML files")
+    v.add_argument("--junit", default="results/verify.xml", help="where to write the JUnit XML")
+    v.set_defaults(fn=cmd_verify)
     return p
 
 

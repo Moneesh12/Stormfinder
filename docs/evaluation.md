@@ -94,6 +94,37 @@ An earlier version of this file claimed the WS2 recipe still failed with both fl
 clean reruns pass, so that claim was wrong; that one run most likely ran while the ledger was close to its
 memory limit (the OOM problem fixed above). The recipe's `fix` is now `WS1_FAILOVER_CAPACITY=off`.
 
+## Root-cause attribution (counterfactual fixes)
+
+`stormfinder attribute` re-runs each confirmed failure with each fix flag on, one at a time (pairs only
+if no single fix cures it). It reads no ground truth; it only toggles the flags DemoPay exposes.
+
+| Failing set | WS1 fix | WS2 fix | WS3 fix | Root cause found |
+| --- | --- | --- | --- | --- |
+| stop fx-1 + latency fx2 50 | PASS (183 ms) | FAIL | FAIL | WS1 |
+| stop fx-2 + latency fx1 50 | PASS (180 ms) | FAIL | FAIL | WS1 |
+| latency fx1 50 + load 2.0 | PASS (158 ms) | FAIL | FAIL | WS1 (not WS2) |
+| latency fx2 50 + load 2.0 | PASS (188 ms) | FAIL | FAIL | WS1 (not WS2) |
+| stop fx-1 + load 2.0 | PASS (184 ms) | FAIL | FAIL | WS1 (unplanned pair) |
+| stop fx-2 + load 2.0 | PASS (129 ms) | FAIL | FAIL | WS1 (unplanned pair) |
+| conn_fault ledger 10 + load 2.0 | FAIL | FAIL | PASS (125 ms) | WS3 |
+| latency fx1 125 + latency ledger 125 | FAIL | FAIL | FAIL | none: pairs of fixes fail too |
+
+- The method independently reproduced the manual WS2 diagnosis: both WS2 pairs are cured by WS1.
+- The two unplanned stopped-replica pairs have the same cause as WS1 (one replica cannot carry the load).
+- Two slow hops fail with every fix on, so attribution reports "no planted flaw": the 300 ms budget is
+  used up by added latency alone (p95 353-365 ms, no errors).
+- **Inconclusive:** latency fx1 100 + conn_fault fx2 10 failed hard when found (p95 1040 ms, 44% errors,
+  confirmed) and was "cured" by all three fixes, including the unrelated WS3. A control then passed it
+  twice with nothing recreated (p95 250-257 ms) and failed it again right after recreating payments and
+  ledger with default flags (p95 1041 ms). So its outcome depends on container state, and attribution
+  cannot say why. It is reported as unresolved and not added to the ground truth.
+
+## Recipes as regression tests
+
+`stormfinder verify recipes/` re-runs every recipe (must still give its expected verdict, and must
+pass with its fix on), writes JUnit XML (`results/verify.xml`) and exits 1 on any unexpected verdict.
+
 ## Honest notes
 
 - **Small sample.** Graph search is deterministic, so it ran once. Random search ran on seeds 1, 2, 3 (and

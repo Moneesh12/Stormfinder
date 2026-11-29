@@ -48,9 +48,11 @@ Jaeger deps API --> topology --> planner (graph | random) --> search loop --> ru
 | `search.py` | Budgeted loop; every FAIL confirmed with 3 more runs; resumable via the result cache. |
 | `minimizer.py` | ddmin, then lowest failing levels, then confirmation with back-off. |
 | `evaluation.py` | Compares searches with `docs/ground-truth.yaml`. Never imported by planner or search code. |
-| `export.py`, `fixes.py` | Recipe YAML; switching a weak spot's fix flag on (one local container) and restoring it. |
+| `export.py`, `fixes.py` | Recipe YAML; switching one or more weak spots' fix flags on (one local container) and restoring it. |
 | `report/` | One static HTML file with an inline SVG graph: no CDN, no JavaScript. |
-| `cli.py` | `topology`, `baseline`, `search`, `minimize`, `evaluate`, `export`, `report`, `rerun`. |
+| `attribution.py` | Counterfactual root cause: re-run a failure with each fix flag on; smallest curing set of fixes. |
+| `verify.py` | Recipes as regression tests: reproduce and fix-cures cases, JUnit XML. |
+| `cli.py` | `topology`, `baseline`, `search`, `minimize`, `evaluate`, `attribute`, `export`, `report`, `rerun`, `verify`. |
 
 The planner reads only the topology and `stormfinder.yaml`. A unit test fails if planner, search or
 topology code mentions the ground truth.

@@ -85,6 +85,19 @@ def test_failure_path_highlights_route_from_the_entry_point():
     assert svg.startswith("<svg") and svg.endswith("</svg>")
 
 
+def test_report_shows_the_counterfactual_root_cause():
+    f = finding()
+    f.root_cause = "cured by WS1 (WS1: the fx client pool is too small)"
+    f.trials = [
+        {"fixes": ["WS1"], "verdict": "PASS", "p95_ms": 166.1, "error_rate": 0.0},
+        {"fixes": ["WS2"], "verdict": "FAIL", "p95_ms": 595.0, "error_rate": 0.203},
+    ]
+    html = render_report(sample(findings=[f]))
+    assert "Root cause (counterfactual fixes)" in html
+    assert "cured by WS1" in html and "595.0" in html
+    assert "Root cause" not in render_report(sample())  # absent until `attribute` has run
+
+
 def test_report_html_escapes_untrusted_text():
     bad = FindingView(LOW, LOW, True, 1, None, False, reasons=["<b>x</b>"])
     html = render_report(sample(findings=[bad]))

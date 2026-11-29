@@ -337,6 +337,10 @@ StormFinder CLI:
 - `stormfinder minimize <result-id>`
 - `stormfinder report <search-id>`
 - `stormfinder rerun <recipe.yaml>`
+- `stormfinder attribute <search-id>` (or `-f kind:target:level`): re-run each failure with each fix
+  flag on, one at a time, and report which fix cures it (root cause).
+- `stormfinder verify <recipes-dir>`: re-run every recipe (expected verdict, and PASS with its fix),
+  write JUnit XML, exit non-zero on any unexpected verdict.
 
 `python tasks.py demo` = up → baseline (reuse cached results if present) → graph search → minimise
 findings → report → rerun one recipe (fails) → switch its fix flag on → rerun (passes) → reset.
@@ -469,7 +473,8 @@ deployment, authentication beyond the fake token check, persistence beyond memor
 ## 17. Upgrade roadmap (after Lite, in order)
 1. Triples and Bayesian search on SLO margin (Optuna).
 2. Bootstrap confidence intervals in the oracle; a larger A/A calibration.
-3. Explainer: critical-path diff between passing and failing traces.
+3. Explainer: critical-path diff between passing and failing traces. (Root-cause attribution by
+   counterfactual fixes and recipe verification as regression tests were added after Lite.)
 4. Kubernetes (kind) with Chaos Mesh; the OpenTelemetry Demo as a second target.
 5. Parallel experiments in isolated namespaces; a 10-weak-spot benchmark.
 6. A simple web UI.

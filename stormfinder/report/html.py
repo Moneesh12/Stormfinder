@@ -83,6 +83,8 @@ class FindingView:
     runs: list[dict] = field(default_factory=list)
     recipe: str | None = None  # relative path to the recipe file
     borderline: list[list[dict]] = field(default_factory=list)
+    root_cause: str | None = None  # from `stormfinder attribute`
+    trials: list[dict] = field(default_factory=list)  # fixes, verdict, p95_ms, error_rate
 
 
 @dataclass
@@ -162,6 +164,19 @@ def _finding_card(f: FindingView, number: int) -> str:
     recipe = (
         f'<p>Recipe: <a href="{escape(f.recipe)}">{escape(f.recipe)}</a></p>' if f.recipe else ""
     )
+    cause_html = ""
+    if f.root_cause:
+        trial_rows = "".join(
+            f"<tr><td>{escape(' + '.join(t['fixes']))}</td><td>{_verdict(t['verdict'])}</td>"
+            f"<td class='n'>{_num(t.get('p95_ms'), '.1f')}</td>"
+            f"<td class='n'>{_num(t.get('error_rate'), '.4f')}</td></tr>"
+            for t in f.trials
+        )
+        cause_html = (
+            f"<p><strong>Root cause (counterfactual fixes):</strong> {escape(f.root_cause)}</p>"
+            "<table><thead><tr><th>Fix switched on</th><th>Verdict</th><th class='n'>p95 (ms)</th>"
+            f"<th class='n'>Error rate</th></tr></thead><tbody>{trial_rows}</tbody></table>"
+        )
     border = "".join(f"<li><code>{escape(_label(b))}</code></li>" for b in f.borderline)
     border_html = (
         f"<p class='meta'>Lower levels that failed one probe but did not confirm "
@@ -174,6 +189,7 @@ def _finding_card(f: FindingView, number: int) -> str:
         f"<p>{''.join(tags)}</p>"
         f"<p>Lowest confirmed levels: <code>{escape(_label(f.lowest_levels))}</code> "
         f"<span class='meta'>({f.probes} minimiser probes)</span></p>"
+        f"{cause_html}"
         f"<p>Why it was tried early:</p><ul>{reasons}</ul>"
         "<table><thead><tr><th class='n'>Run</th><th class='n'>p95 (ms)</th>"
         "<th class='n'>Error rate</th><th class='n'>Margin</th><th>SLO</th></tr></thead>"

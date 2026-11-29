@@ -167,6 +167,12 @@ Exit criteria: graph search finds 2 of 3 weak spots reliably (WS1, WS2) plus the
 - Evaluation is one graph search and 3 random seeds; not a statistical proof.
 - Not committed or pushed. Section 13 checklist: see the Day 4 report to the user.
 
+## After Day 4: attribution and verification
+- `stormfinder attribute`: counterfactual root cause. Graph findings: WS1 x6, WS3 x1; two slow hops: no
+  planted flaw; one pair inconclusive (state-dependent). Report cards show the trial tables.
+- `stormfinder verify recipes/`: recipes as regression tests with JUnit XML.
+- 156 unit tests pass; ruff clean.
+
 ## Next
 Prompt 5 (end-of-day audit and `/security-review`), Prompt 6 (demo rehearsal), then commit, and ask
 before publishing to GitHub.

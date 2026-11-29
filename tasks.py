@@ -5,7 +5,8 @@ SIMULATION ONLY - NO REAL FINANCIAL TRANSACTIONS
 
 Usage: python tasks.py <command>
 Commands: setup, seed, up, down, reset, load, slo, baseline, aa, experiment,
-          topology, search, minimize, evaluate, export, report, rerun, demo, test, lint
+          topology, search, minimize, evaluate, attribute, export, report, rerun, verify, demo,
+          scan, test, lint
 """
 
 from __future__ import annotations
@@ -302,7 +303,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("-f", "--fault", action="append", default=[], help="kind:target:level")
     p_exp.add_argument("--load", type=float, default=1.0, help="load multiplier (e.g. 2.0)")
     p_exp.set_defaults(fn=cmd_experiment)
-    for name in ("topology", "search", "minimize", "evaluate", "report", "export", "rerun"):
+    for name in (
+        "topology", "search", "minimize", "evaluate", "attribute", "report", "export", "rerun",
+        "verify",
+    ):  # fmt: skip
         p_sf = sub.add_parser(name, help=f"stormfinder {name} (see python -m stormfinder -h)")
         p_sf.add_argument("rest", nargs=argparse.REMAINDER)
         p_sf.set_defaults(fn=cmd_stormfinder)
